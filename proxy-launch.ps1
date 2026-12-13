@@ -100,6 +100,15 @@ function Get-SystemProxy {
     return $result
 }
 
+function Show-ProxyOffNotice {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show(
+        "系统代理是关的，这次仍会直接启动。`r`n账号页面可能打不开。`r`n请先打开 VPN 的系统代理，完全退出 Codex 后再用这个图标启动。",
+        'Codex',
+        [System.Windows.Forms.MessageBoxButtons]::OK,
+        [System.Windows.Forms.MessageBoxIcon]::Warning)
+}
+
 function Format-ProxyForDisplay {
     param([string]$UriText)
     if (-not $UriText) { return '' }
@@ -142,6 +151,9 @@ function Start-WithProxy {
     }
     else {
         Write-Warning 'System proxy is off. Starting the program with a direct connection.'
+        if (-not $KeepShell) {
+            Show-ProxyOffNotice
+        }
     }
 
     if ($KeepShell) {
@@ -205,7 +217,7 @@ function New-ShortcutCmd {
         $presetArg = '-Preset {0}' -f $Preset
         $targetArg = ''
     }
-    $invoke = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" launch {1} {2}' -f $launcher, $presetArg, $targetArg
+    $invoke = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" launch {1} {2}' -f $launcher, $presetArg, $targetArg
     $content = @('@echo off', $invoke.Trim())
     $parent = Split-Path -Parent $Destination
     if ($parent -and -not (Test-Path -LiteralPath $parent)) {
