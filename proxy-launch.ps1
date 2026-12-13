@@ -24,11 +24,13 @@ param(
 
     [string]$Preset,
 
-    [string]$Out
+    [string]$Out,
+
+    [string]$NoProxy = 'localhost,127.0.0.1,::1'
 )
 
 $ErrorActionPreference = 'Stop'
-$Script:NoProxy = 'localhost,127.0.0.1,::1'
+$Script:NoProxy = if ($null -eq $NoProxy) { '' } else { $NoProxy.Trim() }
 
 function Get-PresetMap {
     $path = Join-Path $PSScriptRoot 'presets.json'
@@ -92,7 +94,7 @@ function Get-SystemProxy {
     if (-not $httpsToken) { $httpsToken = $httpToken }
     if (-not $httpToken) { $httpToken = $httpsToken }
     if (-not $httpToken) {
-        throw "System proxy is enabled, but ProxyServer is not a usable address: $raw"
+        throw "System proxy is enabled, but ProxyServer is not a usable HTTP(S) address: $raw"
     }
 
     $result.Http = Convert-ProxyToken $httpToken
@@ -102,9 +104,12 @@ function Get-SystemProxy {
 
 function Show-ProxyOffNotice {
     Add-Type -AssemblyName System.Windows.Forms
+    $message = "系统代理是关的，这次仍会直接启动。" + [Environment]::NewLine +
+        "账号页面可能打不开。" + [Environment]::NewLine +
+        "请先打开 VPN 的系统代理，完全退出目标程序后再启动。"
     [void][System.Windows.Forms.MessageBox]::Show(
-        "系统代理是关的，这次仍会直接启动。`r`n账号页面可能打不开。`r`n请先打开 VPN 的系统代理，完全退出 Codex 后再用这个图标启动。",
-        'Codex',
+        $message,
+        'Proxy launcher',
         [System.Windows.Forms.MessageBoxButtons]::OK,
         [System.Windows.Forms.MessageBoxIcon]::Warning)
 }
@@ -135,14 +140,92 @@ function Resolve-LaunchTarget {
     return (Expand-TargetPath $TargetArgs[0])
 }
 
+function ConvertTo-WindowsArgument {
+    param([AllowEmptyString()][string]$Argument)
+
+    if ($null -eq $Argument) { $Argument = '' }
+    if ($Argument.Length -gt 0 -and $Argument -notmatch '[\s"]') {
+        return $Argument
+    }
+
+    # Quote according to the Windows C-runtime command-line parsing rules.
+    # Backslashes immediately before a quote are doubled; trailing backslashes
+    # are doubled so they do not escape the closing quote.
+    $builder = New-Object System.Text.StringBuilder
+    [void]$builder.Append('"')
+    $backslashCount = 0
+
+    foreach ($character in $Argument.ToCharArray()) {
+        if ($character -eq [char]'\') {
+            $backslashCount++
+            continue
+        }
+
+        if ($character -eq [char]'"') {
+            if ($backslashCount -gt 0) {
+                [void]$builder.Append(('\' * (2 * $backslashCount)))
+            }
+            [void]$builder.Append('\')
+            [void]$builder.Append('"')
+        }
+        else {
+            if ($backslashCount -gt 0) {
+                [void]$builder.Append(('\' * $backslashCount))
+            }
+            [void]$builder.Append($character)
+        }
+        $backslashCount = 0
+    }
+
+    if ($backslashCount -gt 0) {
+        [void]$builder.Append(('\' * (2 * $backslashCount)))
+    }
+    [void]$builder.Append('"')
+    return $builder.ToString()
+}
+
+function Set-ProcessProxyEnvironment {
+    param(
+        [System.Diagnostics.ProcessStartInfo]$StartInfo,
+        [pscustomobject]$Proxy,
+        [string]$BypassList
+    )
+
+    $environment = $StartInfo.EnvironmentVariables
+
+    # Remove inherited proxy settings first. This prevents an old user-level
+    # environment variable from silently overriding the current system choice.
+    $proxyVariableNames = @(
+        'HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy',
+        'ALL_PROXY', 'all_proxy', 'FTP_PROXY', 'ftp_proxy',
+        'NO_PROXY', 'no_proxy', 'NODE_USE_ENV_PROXY'
+    )
+    foreach ($name in $proxyVariableNames) {
+        $environment.Remove($name)
+    }
+
+    if ($Proxy.Enabled) {
+        $environment['HTTP_PROXY'] = $Proxy.Http
+        $environment['HTTPS_PROXY'] = $Proxy.Https
+        $environment['http_proxy'] = $Proxy.Http
+        $environment['https_proxy'] = $Proxy.Https
+        if (-not [string]::IsNullOrWhiteSpace($BypassList)) {
+            $environment['NO_PROXY'] = $BypassList
+            $environment['no_proxy'] = $BypassList
+        }
+        $environment['NODE_USE_ENV_PROXY'] = '1'
+    }
+}
+
 function Start-WithProxy {
     param(
         [string]$FilePath,
         [string[]]$Arguments,
         [switch]$KeepShell
     )
-    if (-not (Test-Path -LiteralPath $FilePath)) {
-        throw "Program not found: $FilePath"
+
+    if (-not $KeepShell -and -not (Test-Path -LiteralPath $FilePath -PathType Leaf)) {
+        throw "Program not found or not a file: $FilePath. Check the path or update presets.json."
     }
 
     $proxy = Get-SystemProxy
@@ -150,59 +233,36 @@ function Start-WithProxy {
         Write-Host ("Using system proxy {0}" -f (Format-ProxyForDisplay $proxy.Https))
     }
     else {
-        Write-Warning 'System proxy is off. Starting the program with a direct connection.'
+        Write-Warning 'System proxy is off. Inherited proxy environment variables will be cleared; starting directly.'
         if (-not $KeepShell) {
             Show-ProxyOffNotice
         }
     }
 
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.UseShellExecute = $false
+
     if ($KeepShell) {
-        $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
-        $psi.Arguments = '/k echo HTTP(S)_PROXY and NODE_USE_ENV_PROXY are set for this window only. Close the window to drop them.'
-        $psi.UseShellExecute = $false
-        if ($proxy.Enabled) {
-            $psi.EnvironmentVariables['HTTP_PROXY'] = $proxy.Http
-            $psi.EnvironmentVariables['HTTPS_PROXY'] = $proxy.Https
-            $psi.EnvironmentVariables['http_proxy'] = $proxy.Http
-            $psi.EnvironmentVariables['https_proxy'] = $proxy.Https
-            $psi.EnvironmentVariables['NO_PROXY'] = $Script:NoProxy
-            $psi.EnvironmentVariables['no_proxy'] = $Script:NoProxy
-            $psi.EnvironmentVariables['NODE_USE_ENV_PROXY'] = '1'
+        $psi.Arguments = '/k echo Proxy environment is configured for this window only. Close the window to discard it.'
+    }
+    else {
+        $psi.FileName = $FilePath
+        if ($Arguments -and $Arguments.Count -gt 0) {
+            $argText = ($Arguments | ForEach-Object {
+                ConvertTo-WindowsArgument -Argument $_
+            }) -join ' '
+            $psi.Arguments = $argText
         }
-        [System.Diagnostics.Process]::Start($psi) | Out-Null
-        return
     }
 
-    $argText = ''
-    if ($Arguments -and $Arguments.Count -gt 0) {
-        $argText = ($Arguments | ForEach-Object {
-            if ($_ -match '[\s"]') { '"{0}"' -f ($_ -replace '"', '""') } else { $_ }
-        }) -join ' '
-    }
+    Set-ProcessProxyEnvironment -StartInfo $psi -Proxy $proxy -BypassList $Script:NoProxy
+    [System.Diagnostics.Process]::Start($psi) | Out-Null
+}
 
-    $lines = New-Object System.Collections.Generic.List[string]
-    $lines.Add('@echo off')
-    if ($proxy.Enabled) {
-        $lines.Add("set HTTP_PROXY=$($proxy.Http)")
-        $lines.Add("set HTTPS_PROXY=$($proxy.Https)")
-        $lines.Add("set http_proxy=$($proxy.Http)")
-        $lines.Add("set https_proxy=$($proxy.Https)")
-        $lines.Add("set NO_PROXY=$Script:NoProxy")
-        $lines.Add("set no_proxy=$Script:NoProxy")
-        $lines.Add('set NODE_USE_ENV_PROXY=1')
-    }
-    $lines.Add(('start "" "{0}" {1}' -f $FilePath, $argText))
-
-    $temp = Join-Path ([IO.Path]::GetTempPath()) ("proxy-launch-{0}.cmd" -f [guid]::NewGuid().ToString('n'))
-    [IO.File]::WriteAllLines($temp, $lines, [Text.Encoding]::ASCII)
-    try {
-        $proc = Start-Process -FilePath $temp -PassThru -WindowStyle Hidden
-        if ($proc) { $null = $proc.WaitForExit() }
-    }
-    finally {
-        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
-    }
+function ConvertTo-PowerShellLiteral {
+    param([string]$Value)
+    return "'" + $Value.Replace("'", "''") + "'"
 }
 
 function New-ShortcutCmd {
@@ -210,15 +270,25 @@ function New-ShortcutCmd {
         [string]$FilePath,
         [string]$Destination
     )
+
     $launcher = Join-Path $PSScriptRoot 'proxy-launch.ps1'
-    $presetArg = ''
-    $targetArg = '"{0}"' -f $FilePath
+    $invoke = '& ' + (ConvertTo-PowerShellLiteral $launcher) + ' launch'
     if ($Preset) {
-        $presetArg = '-Preset {0}' -f $Preset
-        $targetArg = ''
+        $invoke += ' -Preset ' + (ConvertTo-PowerShellLiteral $Preset)
     }
-    $invoke = 'powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" launch {1} {2}' -f $launcher, $presetArg, $targetArg
-    $content = @('@echo off', $invoke.Trim())
+    else {
+        $invoke += ' ' + (ConvertTo-PowerShellLiteral $FilePath)
+    }
+    $invoke += ' -NoProxy ' + (ConvertTo-PowerShellLiteral $Script:NoProxy)
+
+    # EncodedCommand keeps paths, quotes, Unicode, and CMD metacharacters out
+    # of the generated .cmd command line.
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invoke))
+    $content = @(
+        '@echo off',
+        ('powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand ' + $encoded)
+    )
+
     $parent = Split-Path -Parent $Destination
     if ($parent -and -not (Test-Path -LiteralPath $parent)) {
         New-Item -ItemType Directory -Path $parent | Out-Null
@@ -239,6 +309,7 @@ switch ($Command) {
         else {
             Write-Host 'System proxy: off'
         }
+        Write-Host ("NO_PROXY: {0}" -f $(if ($Script:NoProxy) { $Script:NoProxy } else { '(empty)' }))
         Write-Host 'Presets:'
         $presets = Get-PresetMap
         if ($presets.Count -eq 0) {
@@ -265,7 +336,10 @@ switch ($Command) {
     }
     'shortcut' {
         if (-not $Out) { throw 'shortcut requires -Out <path.cmd>.' }
-        if (-not $Preset) { Resolve-LaunchTarget | Out-Null }
-        New-ShortcutCmd -FilePath $(if ($Preset) { '' } else { Resolve-LaunchTarget }) -Destination $Out
+        $shortcutTarget = Resolve-LaunchTarget
+        if (-not (Test-Path -LiteralPath $shortcutTarget -PathType Leaf)) {
+            throw "Program not found or not a file: $shortcutTarget. Check the path or update presets.json."
+        }
+        New-ShortcutCmd -FilePath $shortcutTarget -Destination $Out
     }
 }
