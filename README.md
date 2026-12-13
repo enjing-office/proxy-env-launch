@@ -4,69 +4,71 @@ Start one Windows program with the system proxy you already turned on. Leave eve
 
 用你已经打开的系统代理启动**一个**程序。其他程序保持原样，也不必打开虚拟网卡。
 
-Works with any client that sets the Windows system proxy: Clash, iKuuu, v2rayN, sing-box, Surge, and others. Switching region does not require editing this repo. The next launch reads the registry again.
+Works with clients that set the Windows system proxy, including Clash, v2rayN, sing-box, Surge, and others. Switching region does not require editing this repo: each launch reads the current registry settings again.
 
-适用于所有会打开 Windows「系统代理」的客户端。换地区不用改这里的文件，下次启动会重新读取注册表。
+适用于会设置 Windows「系统代理」的客户端。切换节点不用修改配置；每次启动都会重新读取当前注册表设置。
 
-## English
+## How it works
 
-Browsers follow the Windows system proxy. A lot of other software does not. Codex Desktop's cloud WebSocket, and tools such as git, npm, pip, and cargo, connect directly and then time out on networks that need a proxy.
+The launcher reads `ProxyEnable` and `ProxyServer` from the current Windows user, then starts the target process directly with proxy environment variables:
 
-This script reads `ProxyEnable` and `ProxyServer` from the current user, turns a bare `127.0.0.1:7890` into `http://127.0.0.1:7890`, and sets these variables for the new process only:
+- `HTTP_PROXY` / `HTTPS_PROXY` (also lowercase variants)
+- `NO_PROXY` / `no_proxy` (default: `localhost,127.0.0.1,::1`)
+- `NODE_USE_ENV_PROXY=1` for supported Node.js runtimes
 
-- `HTTP_PROXY` and `HTTPS_PROXY`
-- `NO_PROXY=localhost,127.0.0.1,::1`
-- `NODE_USE_ENV_PROXY=1`, which is what Codex checks before it sends a `wss:` connection through `HTTPS_PROXY`
+It does **not** change Windows' global environment variables or proxy settings. Other already-running applications are not affected. The target process and any child processes it starts inherit the configured environment.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 status
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch "C:\Path\App.exe"
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shortcut -Preset codex -Out "$env:USERPROFILE\Desktop\Codex.cmd"
-```
+If the Windows system proxy is off, inherited proxy variables are removed from the new process environment so stale user-level settings do not accidentally send traffic to an old proxy. The target still starts directly.
 
-Quit the program completely before launching it again. An already running process keeps the environment it was started with.
+## Usage
 
-If the system proxy is off, the program still starts, and a dialog says so.
-
-### Limits
-
-- A PAC script alone does not yield a host and port, so there is nothing to copy.
-- UDP, games, and programs that ignore environment variables still need a virtual adapter.
-- `NO_PROXY` covers loopback only. Traffic to LAN addresses can still enter the proxy.
-- A generated shortcut stores the path of this repo. Move the repo, then run `shortcut` again.
-
-## 中文
-
-浏览器会走 Windows 系统代理。很多别的程序不会。Codex 桌面版的云端 WebSocket，以及 git、npm、pip、cargo，会自己直连；在必须走代理的网络里，就会超时并反复重试。
-
-本脚本只读取当前用户注册表里的 `ProxyEnable` 和 `ProxyServer`。像 `127.0.0.1:7890` 这种没写协议的地址，会补成 `http://127.0.0.1:7890`。然后只给新启动的那一个进程设置：
-
-- `HTTP_PROXY` 和 `HTTPS_PROXY`
-- `NO_PROXY=localhost,127.0.0.1,::1`，本机地址仍直连
-- `NODE_USE_ENV_PROXY=1`。Codex 只有看到这个值，才会让 `wss:` 走 `HTTPS_PROXY`
+Run these commands in PowerShell from the repository directory:
 
 ```powershell
+# Show proxy status and available presets
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 status
+
+# Launch the configured Codex / ChatGPT Desktop preset
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch "C:\Path\App.exe"
+
+# Launch an arbitrary executable (additional arguments are supported)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch "C:\Path\App.exe" --some-flag "argument with spaces"
+
+# Open a CMD window with the same proxy environment
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shell
+
+# Generate a desktop shortcut command file
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shortcut -Preset codex -Out "$env:USERPROFILE\Desktop\Codex.cmd"
+
+# Customize the bypass list for one launch / shortcut
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex -NoProxy "localhost,127.0.0.1,::1,192.168.0.0/16"
 ```
 
-已经开着的程序不会改环境。先从托盘完全退出，再用这里的命令打开。系统代理关着时，程序仍会启动，并弹出说明。
+Quit the target application completely before launching it again. An already-running process keeps the environment it was started with.
 
-把常用程序写进 `presets.json`。`target` 里可以写 `%LOCALAPPDATA%` 这类变量。
+### Presets
 
-### 做不到的事
+Edit `presets.json` to add frequently used applications. Environment variables such as `%LOCALAPPDATA%` are expanded automatically.
 
-- 只配置了 PAC 自动脚本时，注册表里没有可复制的主机和端口。
-- UDP、游戏，以及完全不看环境变量的程序，仍要使用虚拟网卡。
-- `NO_PROXY` 只排除了本机。访问局域网地址的子进程仍可能进入代理。
-- 生成的快捷方式记下了本仓库的路径。移动仓库后，重新执行一次 `shortcut`。
+### V1.1 changes
 
-## License
+- Starts programs directly with `ProcessStartInfo`; no temporary CMD launcher file is created.
+- Correctly quotes Windows command-line arguments, including spaces, quotes, and trailing backslashes.
+- Clears inherited proxy variables when the system proxy is off, preventing stale settings from being reused.
+- Clears inherited `ALL_PROXY`, `FTP_PROXY`, and their lowercase variants before applying the current configuration.
+- Makes `NO_PROXY` configurable with `-NoProxy`.
+- Generates shortcuts with PowerShell `-EncodedCommand`, avoiding CMD quoting and Unicode path issues.
+- Checks the target path before launch and before creating a shortcut.
+
+## Limits
+
+- A PAC script alone does not provide a single host and port for this launcher to use.
+- UDP, games, and applications that ignore proxy environment variables may still need a virtual adapter or their own proxy configuration.
+- `NO_PROXY` defaults to loopback only. Add LAN ranges explicitly if you want them bypassed; CIDR support depends on the application.
+- `NODE_USE_ENV_PROXY` is honored only by compatible Node.js versions and applications using Node's supported proxy-aware networking APIs.
+- A generated shortcut stores the path to this repository. If you move the repository, generate the shortcut again.
+
+## 许可
 
 MIT. Not affiliated with OpenAI, Codex, or any VPN client.
 
