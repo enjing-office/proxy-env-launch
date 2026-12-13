@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Launch a Windows program with HTTP(S)_PROXY taken from the current system proxy.
+  ScopeProxy: launch a Windows program with the current system proxy.
 
 .DESCRIPTION
   VPN clients such as Clash, iKuuu, v2rayN and sing-box usually turn on the
@@ -30,6 +30,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Script:Version = '1.1.0'
 $Script:NoProxy = if ($null -eq $NoProxy) { '' } else { $NoProxy.Trim() }
 
 function Get-PresetMap {
@@ -109,7 +110,7 @@ function Show-ProxyOffNotice {
         "请先打开 VPN 的系统代理，完全退出目标程序后再启动。"
     [void][System.Windows.Forms.MessageBox]::Show(
         $message,
-        'Proxy launcher',
+        'ScopeProxy',
         [System.Windows.Forms.MessageBoxButtons]::OK,
         [System.Windows.Forms.MessageBoxIcon]::Warning)
 }
@@ -299,6 +300,8 @@ function New-ShortcutCmd {
 
 switch ($Command) {
     'status' {
+        Write-Host ("ScopeProxy v{0}" -f $Script:Version)
+        Write-Host 'Your Proxy. Your Scope.'
         $proxy = Get-SystemProxy
         if ($proxy.Enabled) {
             Write-Host ("System proxy: on  {0}" -f (Format-ProxyForDisplay $proxy.Https))
