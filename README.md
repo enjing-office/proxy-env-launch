@@ -1,75 +1,140 @@
-# proxy-env-launch
+# ScopeProxy
 
-Start one Windows program with the system proxy you already turned on. Leave every other program alone, and leave TUN / virtual adapters off.
+### Your Proxy. Your Scope.
 
-用你已经打开的系统代理启动**一个**程序。其他程序保持原样，也不必打开虚拟网卡。
+**ScopeProxy** is a lightweight, application-level proxy launcher for Windows. It reads the Windows system proxy and passes the current proxy settings only to the application you choose to launch.
 
-Works with clients that set the Windows system proxy, including Clash, v2rayN, sing-box, Surge, and others. Switching region does not require editing this repo: each launch reads the current registry settings again.
+No global environment-variable changes. No need to enable a TUN adapter just to make a supported desktop application use your existing system proxy.
 
-适用于会设置 Windows「系统代理」的客户端。切换节点不用修改配置；每次启动都会重新读取当前注册表设置。
+> **Current version: 1.1.0** · Windows PowerShell 5.1+
+
+## Why ScopeProxy?
+
+Some desktop applications and command-line tools do not consistently follow the Windows system proxy. ScopeProxy bridges that gap by starting a selected process with proxy environment variables.
+
+- **Scoped:** only the launched process and its child processes inherit the injected settings.
+- **Automatic:** reads the current proxy address from the current Windows user's Internet Settings registry key each time it launches.
+- **Lightweight:** a PowerShell script; no background service or system-wide network changes.
+- **Practical:** supports reusable application presets, custom bypass lists, shell sessions, and generated launch shortcuts.
 
 ## How it works
 
-The launcher reads `ProxyEnable` and `ProxyServer` from the current Windows user, then starts the target process directly with proxy environment variables:
+1. Enable the system proxy in your VPN / proxy client (for example Clash, v2rayN, sing-box, or Surge).
+2. ScopeProxy reads `ProxyEnable` and `ProxyServer` from the current Windows user.
+3. It starts the selected application with these environment variables:
 
-- `HTTP_PROXY` / `HTTPS_PROXY` (also lowercase variants)
-- `NO_PROXY` / `no_proxy` (default: `localhost,127.0.0.1,::1`)
-- `NODE_USE_ENV_PROXY=1` for supported Node.js runtimes
+   - `HTTP_PROXY` / `HTTPS_PROXY` and lowercase variants
+   - `NO_PROXY` / `no_proxy`
+   - `NODE_USE_ENV_PROXY=1` for compatible Node.js runtimes
 
-It does **not** change Windows' global environment variables or proxy settings. Other already-running applications are not affected. The target process and any child processes it starts inherit the configured environment.
+ScopeProxy does not change Windows' global environment variables or system proxy settings. Applications that are already running are not affected.
 
-If the Windows system proxy is off, inherited proxy variables are removed from the new process environment so stale user-level settings do not accidentally send traffic to an old proxy. The target still starts directly.
+If the Windows system proxy is off, ScopeProxy removes inherited proxy variables from the new process environment and starts the target directly. This prevents stale user-level proxy variables from being reused accidentally.
 
-## Usage
+## Quick start
 
-Run these commands in PowerShell from the repository directory:
+Open PowerShell in the repository directory.
+
+### 1. Check the current proxy
 
 ```powershell
-# Show proxy status and available presets
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 status
-
-# Launch the configured Codex / ChatGPT Desktop preset
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex
-
-# Launch an arbitrary executable (additional arguments are supported)
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch "C:\Path\App.exe" --some-flag "argument with spaces"
-
-# Open a CMD window with the same proxy environment
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shell
-
-# Generate a desktop shortcut command file
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shortcut -Preset codex -Out "$env:USERPROFILE\Desktop\Codex.cmd"
-
-# Customize the bypass list for one launch / shortcut
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex -NoProxy "localhost,127.0.0.1,::1,192.168.0.0/16"
 ```
 
-Quit the target application completely before launching it again. An already-running process keeps the environment it was started with.
+### 2. Launch the configured Codex / ChatGPT Desktop preset
 
-### Presets
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex
+```
 
-Edit `presets.json` to add frequently used applications. Environment variables such as `%LOCALAPPDATA%` are expanded automatically.
+Quit the application completely before launching it this way. An already-running process keeps the environment it was started with.
 
-### V1.1 changes
+### 3. Launch another application
 
-- Starts programs directly with `ProcessStartInfo`; no temporary CMD launcher file is created.
-- Correctly quotes Windows command-line arguments, including spaces, quotes, and trailing backslashes.
-- Clears inherited proxy variables when the system proxy is off, preventing stale settings from being reused.
-- Clears inherited `ALL_PROXY`, `FTP_PROXY`, and their lowercase variants before applying the current configuration.
-- Makes `NO_PROXY` configurable with `-NoProxy`.
-- Generates shortcuts with PowerShell `-EncodedCommand`, avoiding CMD quoting and Unicode path issues.
-- Checks the target path before launch and before creating a shortcut.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch "C:\Path\App.exe" --some-flag "argument with spaces"
+```
 
-## Limits
+### 4. Open a proxy-enabled CMD shell
 
-- A PAC script alone does not provide a single host and port for this launcher to use.
-- UDP, games, and applications that ignore proxy environment variables may still need a virtual adapter or their own proxy configuration.
-- `NO_PROXY` defaults to loopback only. Add LAN ranges explicitly if you want them bypassed; CIDR support depends on the application.
-- `NODE_USE_ENV_PROXY` is honored only by compatible Node.js versions and applications using Node's supported proxy-aware networking APIs.
-- A generated shortcut stores the path to this repository. If you move the repository, generate the shortcut again.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shell
+```
 
-## 许可
+### 5. Generate a desktop launch command
 
-MIT. Not affiliated with OpenAI, Codex, or any VPN client.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shortcut -Preset codex -Out "$env:USERPROFILE\Desktop\Codex.cmd"
+```
 
-MIT 许可。与 OpenAI、Codex 以及任何 VPN 客户端都没有从属关系。
+The generated command file stores the path to this repository. If you move the repository, generate the shortcut again.
+
+## Configuration
+
+### Application presets
+
+Edit `presets.json` to add frequently used applications:
+
+```json
+{
+  "codex": {
+    "target": "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\chatgpt-desktop.exe",
+    "description": "ChatGPT / Codex Desktop"
+  },
+  "vscode": {
+    "target": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe",
+    "description": "Visual Studio Code"
+  }
+}
+```
+
+Environment variables such as `%LOCALAPPDATA%` are expanded automatically.
+
+### Custom NO_PROXY list
+
+The default bypass list is:
+
+```text
+localhost,127.0.0.1,::1
+```
+
+Override it for a launch:
+
+```powershell
+.\proxy-launch.ps1 launch -Preset codex -NoProxy "localhost,127.0.0.1,::1,192.168.0.0/16"
+```
+
+You can also set the list to an empty string if you intentionally want no bypass entries:
+
+```powershell
+.\proxy-launch.ps1 launch -Preset codex -NoProxy ""
+```
+
+CIDR notation is interpreted by the target application; support varies.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `status` | Show proxy status, bypass list, and available presets |
+| `launch` | Launch an executable with the current proxy environment |
+| `shell` | Open a CMD session with the current proxy environment |
+| `shortcut` | Generate a reusable `.cmd` launch shortcut |
+
+## Compatibility and limitations
+
+- Requires Windows PowerShell 5.1 or later.
+- Works with proxy clients that configure the standard Windows system proxy.
+- A PAC script alone does not provide a single proxy host and port for ScopeProxy to pass through.
+- UDP applications, games, and software that ignores proxy environment variables may still require a TUN adapter or application-specific proxy configuration.
+- `NODE_USE_ENV_PROXY` is honored only by compatible Node.js versions and applications using supported Node.js networking APIs.
+- `NO_PROXY` defaults to loopback addresses only. Add LAN addresses or ranges explicitly if needed.
+- ScopeProxy configures the launched process and its descendants; it cannot retrofit proxy settings into an already-running application.
+
+## Development
+
+See [CHANGELOG.md](CHANGELOG.md) for release history.
+
+## License
+
+MIT. ScopeProxy is not affiliated with OpenAI, Codex, or any VPN / proxy client.
