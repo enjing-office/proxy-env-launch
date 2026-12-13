@@ -1,73 +1,73 @@
 # proxy-env-launch
 
-把**当前 Windows 系统代理**交给某一个程序，而不是打开虚拟网卡。
+Start one Windows program with the system proxy you already turned on. Leave every other program alone, and leave TUN / virtual adapters off.
 
-Clash、iKuuu、v2rayN、sing-box、Surge 这类客户端打开「系统代理」后，浏览器会走本地端口（常见是 `127.0.0.1:7890`）。Codex 桌面版的云端 WebSocket、以及 git、npm、pip、cargo 这类程序，不读 Windows 系统代理。它们会尝试直连，在需要代理的网络里就会超时、重试。
+用你已经打开的系统代理启动**一个**程序。其他程序保持原样，也不必打开虚拟网卡。
 
-这个脚本在**启动那一个进程**时读取注册表里的系统代理，并只为它设置：
+Works with any client that sets the Windows system proxy: Clash, iKuuu, v2rayN, sing-box, Surge, and others. Switching region does not require editing this repo. The next launch reads the registry again.
 
-- `HTTP_PROXY` / `HTTPS_PROXY`
-- `NO_PROXY=localhost,127.0.0.1,::1`（本机地址仍然直连）
-- `NODE_USE_ENV_PROXY=1`（Node 的 WebSocket 看到后才会走 `HTTPS_PROXY`）
+适用于所有会打开 Windows「系统代理」的客户端。换地区不用改这里的文件，下次启动会重新读取注册表。
 
-换节点、换地区不用改任何文件：变的是 VPN 后面的服务器，本地端口通常不变。下次启动会重新读注册表，所以客户端如果改了本地端口，也会跟着变。
+## English
 
-虚拟网卡仍然适合游戏、UDP，以及完全不看环境变量的程序。这个工具不替代它。
+Browsers follow the Windows system proxy. A lot of other software does not. Codex Desktop's cloud WebSocket, and tools such as git, npm, pip, and cargo, connect directly and then time out on networks that need a proxy.
 
-## 用法
+This script reads `ProxyEnable` and `ProxyServer` from the current user, turns a bare `127.0.0.1:7890` into `http://127.0.0.1:7890`, and sets these variables for the new process only:
 
-在仓库目录打开 PowerShell：
+- `HTTP_PROXY` and `HTTPS_PROXY`
+- `NO_PROXY=localhost,127.0.0.1,::1`
+- `NODE_USE_ENV_PROXY=1`, which is what Codex checks before it sends a `wss:` connection through `HTTPS_PROXY`
 
 ```powershell
-# 看现在的系统代理，以及内置预设
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 status
-
-# 启动 Codex / ChatGPT 桌面版
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex
-
-# 启动任意程序。系统代理关掉时仍会打开它，并给出警告
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch "C:\Path\App.exe"
-
-# 打开一个带代理变量的命令行，给 git / npm / pip / cargo 用
 powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shell
-
-# 生成可双击的启动器。生成后的 cmd 会调用本仓库里的脚本
-powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shortcut -Preset codex -Out "$env:USERPROFILE\Desktop\启动 Codex.cmd"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shortcut -Preset codex -Out "$env:USERPROFILE\Desktop\Codex.cmd"
 ```
 
-启动已经在运行的程序不会改它的环境。先从托盘完全退出，再用这里的命令打开。
+Quit the program completely before launching it again. An already running process keeps the environment it was started with.
 
-## 预设
+If the system proxy is off, the program still starts, and a dialog says so.
 
-`presets.json` 里可以加自己的程序：
+### Limits
 
-```json
-{
-  "codex": {
-    "target": "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\chatgpt-desktop.exe",
-    "description": "ChatGPT / Codex 桌面版"
-  }
-}
+- A PAC script alone does not yield a host and port, so there is nothing to copy.
+- UDP, games, and programs that ignore environment variables still need a virtual adapter.
+- `NO_PROXY` covers loopback only. Traffic to LAN addresses can still enter the proxy.
+- A generated shortcut stores the path of this repo. Move the repo, then run `shortcut` again.
+
+## 中文
+
+浏览器会走 Windows 系统代理。很多别的程序不会。Codex 桌面版的云端 WebSocket，以及 git、npm、pip、cargo，会自己直连；在必须走代理的网络里，就会超时并反复重试。
+
+本脚本只读取当前用户注册表里的 `ProxyEnable` 和 `ProxyServer`。像 `127.0.0.1:7890` 这种没写协议的地址，会补成 `http://127.0.0.1:7890`。然后只给新启动的那一个进程设置：
+
+- `HTTP_PROXY` 和 `HTTPS_PROXY`
+- `NO_PROXY=localhost,127.0.0.1,::1`，本机地址仍直连
+- `NODE_USE_ENV_PROXY=1`。Codex 只有看到这个值，才会让 `wss:` 走 `HTTPS_PROXY`
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 status
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch -Preset codex
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 launch "C:\Path\App.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\proxy-launch.ps1 shortcut -Preset codex -Out "$env:USERPROFILE\Desktop\Codex.cmd"
 ```
 
-`target` 支持 `%LOCALAPPDATA%` 这种环境变量。
+已经开着的程序不会改环境。先从托盘完全退出，再用这里的命令打开。系统代理关着时，程序仍会启动，并弹出说明。
 
-## 能解决的场景
+把常用程序写进 `presets.json`。`target` 里可以写 `%LOCALAPPDATA%` 这类变量。
 
-| 场景 | 做法 |
-| --- | --- |
-| Codex 云端连接每次都要重试 | `launch -Preset codex` |
-| 某个 exe 不认系统代理，但认 `HTTPS_PROXY` | `launch "路径"` |
-| 临时让当前终端里的 git、npm、pip、cargo 走同一个 VPN 端口 | `shell` |
-| 换了 VPN 软件或本地端口 | 不用改脚本，系统代理开着即可 |
+### 做不到的事
 
-## 做不到的事
+- 只配置了 PAC 自动脚本时，注册表里没有可复制的主机和端口。
+- UDP、游戏，以及完全不看环境变量的程序，仍要使用虚拟网卡。
+- `NO_PROXY` 只排除了本机。访问局域网地址的子进程仍可能进入代理。
+- 生成的快捷方式记下了本仓库的路径。移动仓库后，重新执行一次 `shortcut`。
 
-- 系统代理没开、或者只配置了 PAC 自动脚本时，读不到一个明确的本地端口。
-- 不处理 UDP、游戏、以及连环境变量也不看的程序。
-- `NO_PROXY` 只排除了本机。访问局域网地址（例如 `192.168.x` 或 `10.x`）的子进程仍可能被送进代理。
-- 生成的快捷方式记录了本仓库的路径。把仓库挪走之后，重新执行一次 `shortcut`。
+## License
 
-## 许可
+MIT. Not affiliated with OpenAI, Codex, or any VPN client.
 
-MIT。与 OpenAI、Codex，以及任何 VPN 客户端都没有从属关系。
+MIT 许可。与 OpenAI、Codex 以及任何 VPN 客户端都没有从属关系。
