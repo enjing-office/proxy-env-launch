@@ -1,6 +1,6 @@
 {
   "codex": {
     "target": "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\chatgpt-desktop.exe",
-    "description": "ChatGPT / Codex 桌面版。云端 WebSocket 不读 Windows 系统代理，需要 HTTPS_PROXY 和 NODE_USE_ENV_PROXY。"
+    "description": "ChatGPT / Codex Desktop。由 ScopeProxy 注入当前系统代理环境变量。"
   }
 }
